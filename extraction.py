@@ -93,9 +93,23 @@ PREREQUIS
         - sed
             Utilise dans les exemples pour limiter l'affichage a quelques lignes.
 
+        - mysqlclient (driver par defaut)
+            Obligatoire pour l'export MariaDB en utilisant le driver par defaut.
+            Installation: pip install mysqlclient
+
+        - PyMySQL (driver alternatif)
+            Alternative au driver par defaut. A installer si mysqlclient n'est pas
+            disponible (ex. Windows, environnements sans compilateur C).
+            Installation: pip install PyMySQL
+            Utilisation: --db-driver pymysql
+
     Exemples d'installation sous Debian/Ubuntu:
         sudo apt update
         sudo apt install -y python3 lynx bsdextrautils sed
+        # Pour export MariaDB avec mysqlclient (defaut, recommande):
+        pip install mysqlclient
+        # Ou pour PyMySQL:
+        pip install PyMySQL
 
 MODES D'ENTREE
     1) "TEXTE" (argument positionnel)
@@ -187,6 +201,11 @@ SORTIE
 
     --db-charset
         Jeu de caracteres de connexion (defaut: utf8mb4).
+
+    --db-driver
+        Driver de connexion MariaDB/MySQL (defaut: mysqldb).
+        Acceptes: 'mysqldb' (defaut, plus rapide, requiert mysqlclient)
+                  'pymysql' (pur Python, plus portable).
 
     --db-connect-timeout
         Timeout de connexion en secondes (defaut: 10).
@@ -1077,23 +1096,37 @@ def sanitize_sql_identifier(identifier: str, label: str) -> str:
     return identifier
 
 
-def load_mariadb_client() -> Any:
+def load_mariadb_client(driver: str = "mysqldb") -> Any:
     """Charge le module client MariaDB/MySQL requis pour l'export SQL.
 
     Le chargement est volontairement paresseux pour ne pas imposer la
-    dependance PyMySQL aux utilisateurs qui exportent seulement en CSV/JSON.
+    dependance aux utilisateurs qui exportent seulement en CSV/JSON.
+
+    Args:
+        driver: Nom du driver a utiliser ("mysqldb" par defaut, ou "pymysql").
 
     Returns:
         Le module client importe dynamiquement.
 
     Raises:
-        RuntimeError: Si le module PyMySQL n'est pas installe.
+        RuntimeError: Si le module n'est pas installe.
     """
-    try:
-        return importlib.import_module("pymysql")
-    except ImportError as exc:
+    driver_lower = driver.lower().strip()
+    if driver_lower not in ("mysqldb", "pymysql"):
         raise RuntimeError(
-            "Module Python manquant pour MariaDB: installez PyMySQL (pip install PyMySQL)."
+            f"Driver MariaDB invalide: '{driver}'. Acceptes: 'mysqldb' (defaut) ou 'pymysql'."
+        )
+    
+    try:
+        if driver_lower == "mysqldb":
+            return importlib.import_module("MySQLdb")
+        else:  # pymysql
+            return importlib.import_module("pymysql")
+    except ImportError as exc:
+        module_name = "MySQLdb" if driver_lower == "mysqldb" else "PyMySQL"
+        pip_package = "mysqlclient" if driver_lower == "mysqldb" else "PyMySQL"
+        raise RuntimeError(
+            f"Module Python manquant pour MariaDB: installez {module_name} (pip install {pip_package})."
         ) from exc
 
 
@@ -1137,16 +1170,17 @@ def build_db_config(args: argparse.Namespace) -> Dict[str, Any]:
     }
 
 
-def connect_to_mariadb(db_config: Dict[str, Any]) -> Any:
+def connect_to_mariadb(db_config: Dict[str, Any], driver: str = "mysqldb") -> Any:
     """Ouvre une connexion MariaDB a partir de la configuration validee.
 
     Args:
         db_config: Parametres de connexion deja valides.
+        driver: Nom du driver a utiliser ("mysqldb" par defaut, ou "pymysql").
 
     Returns:
         Une connexion ouverte vers la base cible.
     """
-    client = load_mariadb_client()
+    client = load_mariadb_client(driver)
     return client.connect(
         host=db_config["host"],
         port=db_config["port"],
@@ -1159,7 +1193,7 @@ def connect_to_mariadb(db_config: Dict[str, Any]) -> Any:
     )
 
 
-def test_mariadb_connection(db_config: Dict[str, Any]) -> None:
+def test_mariadb_connection(db_config: Dict[str, Any], driver: str = "mysqldb") -> None:
     """Teste qu'une connexion MariaDB peut etre etablie.
 
     Cette fonction verifie a la fois l'ouverture de connexion et l'execution
@@ -1168,8 +1202,9 @@ def test_mariadb_connection(db_config: Dict[str, Any]) -> None:
 
     Args:
         db_config: Parametres de connexion MariaDB.
+        driver: Nom du driver a utiliser ("mysqldb" par defaut, ou "pymysql").
     """
-    connection = connect_to_mariadb(db_config)
+    connection = connect_to_mariadb(db_config, driver)
     try:
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1")
@@ -1281,7 +1316,7 @@ def insert_rows_into_mariadb(connection: Any, table_name: str, rows: List[Dict[s
         cursor.executemany(insert_sql, payload)
 
 
-def write_output_to_mariadb(rows: List[Dict[str, str]], db_config: Dict[str, Any]) -> None:
+def write_output_to_mariadb(rows: List[Dict[str, str]], db_config: Dict[str, Any], driver: str = "mysqldb") -> None:
     """Ecrit les resultats dans MariaDB apres validation stricte de la table cible.
 
     Le flux est volontairement transactionnel: validation du schema, recreation
@@ -1291,8 +1326,9 @@ def write_output_to_mariadb(rows: List[Dict[str, str]], db_config: Dict[str, Any
     Args:
         rows: Lignes a inserer.
         db_config: Configuration de connexion et de destination SQL.
+        driver: Nom du driver a utiliser ("mysqldb" par defaut, ou "pymysql").
     """
-    connection = connect_to_mariadb(db_config)
+    connection = connect_to_mariadb(db_config, driver)
     try:
         ensure_replaceable_extraction_table(connection, db_config["database"], db_config["table"])
         recreate_extraction_table(connection, db_config["table"])
@@ -1481,6 +1517,11 @@ def main() -> int:
     parser.add_argument("--db-table", help="Nom de la table MariaDB cible")
     parser.add_argument("--db-charset", default="utf8mb4", help="Charset MariaDB (defaut: utf8mb4)")
     parser.add_argument(
+        "--db-driver",
+        default="mysqldb",
+        help="Driver MariaDB/MySQL: 'mysqldb' (defaut, plus rapide) ou 'pymysql' (pur Python)",
+    )
+    parser.add_argument(
         "--db-connect-timeout",
         type=int,
         default=10,
@@ -1510,7 +1551,7 @@ def main() -> int:
 
     if args.test_db_connection:
         try:
-            test_mariadb_connection(db_config)
+            test_mariadb_connection(db_config, args.db_driver)
         except Exception as exc:  # noqa: BLE001
             if not args.stdout_only:
                 print(f"Connexion MariaDB impossible: {exc}", file=sys.stderr)
@@ -1702,7 +1743,7 @@ def main() -> int:
     destination_label = ""
     if args.output_mariadb:
         try:
-            write_output_to_mariadb(rows, db_config)
+            write_output_to_mariadb(rows, db_config, args.db_driver)
         except Exception as exc:  # noqa: BLE001
             if not stdout_only:
                 print(f"Echec export MariaDB: {exc}", file=sys.stderr)

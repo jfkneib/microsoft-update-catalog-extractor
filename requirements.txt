@@ -1,12 +1,24 @@
 # Dependances Python de ce projet.
 #
 # Le script n'utilise que la bibliotheque standard Python, sauf pour
-# l'export MariaDB / MySQL qui repose aujourd'hui sur PyMySQL.
+# l'export MariaDB / MySQL where deux drivers sont supportes:
 #
-# Dependance active par defaut pour --output-mariadb et --test-db-connection.
-PyMySQL>=1.1,<2
+# 1) mysqlclient (par defaut, plus rapide)
+#    Recommande pour les environnements Linux/Unix avec compilateur C.
+#    Installation: pip install mysqlclient
+#    Utilisation: python3 extraction.py ... --output-mariadb --db-driver mysqldb
 #
-# Alternative possible si vous voulez porter extraction.py sur MySQLdb :
-# mysqlclient>=2.2,<3
+# 2) PyMySQL (alternatif, pur Python)
+#    Recommande pour Windows ou environnements sans compilateur C.
+#    Installation: pip install PyMySQL
+#    Utilisation: python3 extraction.py ... --output-mariadb --db-driver pymysql
+#
+# Vous ne devez installer qu'UNE des deux dependances ci-dessous, selon vos besoins:
+
+# Option 1 (recommandee): mysqlclient - driver natif rapide
+mysqlclient>=2.2,<3
+
+# Option 2 (alternative): PyMySQL - driver pur Python portable
+# PyMySQL>=1.1,<2
 #
 # Important : lynx est un prerequis systeme, pas une dependance pip.
